@@ -66,10 +66,10 @@
         <img id="poster-preview-img" src="" alt="专属 AI 人格海报" class="w-full rounded-2xl shadow-md border border-slate-200/80" />
       </div>
       <div class="p-4 border-t border-slate-100 bg-white flex gap-2.5">
-        <a id="btn-download-poster" href="#" download="AI人格结果海报.png" class="flex-1 py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm text-center transition flex items-center justify-center gap-1.5">
+        <button id="btn-download-poster" type="button" class="flex-1 py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm text-center transition flex items-center justify-center gap-1.5">
           <i data-lucide="download" class="w-4 h-4"></i>
           <span>保存图片</span>
-        </a>
+        </button>
         <button id="btn-close-poster-bottom" type="button" class="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-sm transition">
           关闭
         </button>
@@ -489,7 +489,9 @@
       answers: {}, // { [questionId]: 'a' | 'b' }
       preferredRegion: 'cn',
       previewCode: null,
-      latestDims: []
+      latestDims: [],
+      latestPosterBlob: null,
+      latestPosterFilename: 'AI人格结果海报.png'
     };
 
     // 5. DOM 引用
@@ -1114,10 +1116,19 @@
         ctx.fillText('16 型 AI 人格匹配测试 · 测出你的本命 AI 应用', W / 2, H - 82);
         ctx.textAlign = 'left';
 
+        const filename = `AI人格_${code}_${info.name}.png`;
+        state.latestPosterFilename = filename;
         const dataUrl = canvas.toDataURL('image/png');
         posterPreviewImg.src = dataUrl;
-        btnDownloadPoster.href = dataUrl;
-        btnDownloadPoster.download = `AI人格_${code}_${info.name}.png`;
+
+        if (canvas.toBlob) {
+          canvas.toBlob(blob => {
+            state.latestPosterBlob = blob;
+          }, 'image/png');
+        } else {
+          state.latestPosterBlob = null;
+        }
+
         posterModal.classList.remove('hidden');
         if (window.lucide) {
           window.lucide.createIcons();
@@ -1136,8 +1147,64 @@
     posterModal.addEventListener('click', e => {
       if (e.target === posterModal) closePosterModal();
     });
-    btnDownloadPoster.addEventListener('click', () => {
-      showToast('正在保存结果海报...');
+    function dataUrlToBlob(dataUrl) {
+      const parts = dataUrl.split(',');
+      const mime = parts[0].match(/:(.*?);/)[1];
+      const bin = atob(parts[1]);
+      const arr = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+      return new Blob([arr], { type: mime });
+    }
+
+    btnDownloadPoster.addEventListener('click', async () => {
+      const filename = state.latestPosterFilename || 'AI人格结果海报.png';
+      const blob = state.latestPosterBlob || (posterPreviewImg.src ? dataUrlToBlob(posterPreviewImg.src) : null);
+      if (!blob) {
+        showToast('海报尚未准备好，请稍后再试');
+        return;
+      }
+
+      const ua = navigator.userAgent || '';
+      const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
+      const isWeChat = /MicroMessenger/i.test(ua);
+
+      // 手机端优先调用系统原生分享面板（iOS/Android 可直接点“存储图像”保存到相册）
+      if (isMobile && !isWeChat && navigator.share && navigator.canShare) {
+        try {
+          const file = new File([blob], filename, { type: 'image/png' });
+          if (navigator.canShare({ files: [file] })) {
+            await navigator.share({
+              files: [file],
+              title: '我的本命 AI 人格海报'
+            });
+            showToast('可在系统菜单中选择“存储图像”');
+            return;
+          }
+        } catch (err) {
+          if (err && err.name === 'AbortError') return;
+        }
+      }
+
+      if (isWeChat) {
+        showToast('微信内请直接长按上方图片保存到相册');
+        return;
+      }
+
+      // 桌面端及支持 Blob 下载的移动端浏览器直接触发下载
+      try {
+        const blobUrl = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = blobUrl;
+        a.download = filename;
+        a.style.display = 'none';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 2500);
+        showToast(isMobile ? '已触发下载，如未弹出请长按上方图片保存' : '海报已开始下载');
+      } catch (e) {
+        showToast('请长按上方图片保存至相册');
+      }
     });
 
     document.getElementById('btn-retake').addEventListener('click', () => {
