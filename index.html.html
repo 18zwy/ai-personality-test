@@ -50,6 +50,33 @@
     已复制到剪贴板
   </div>
 
+  <!-- 专属海报预览弹窗 -->
+  <div id="poster-modal" class="fixed inset-0 z-50 hidden bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-3xl max-w-sm w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+      <div class="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
+        <div>
+          <h3 class="text-base font-bold text-slate-900">你的专属 AI 人格海报</h3>
+          <p class="text-xs text-slate-500 mt-0.5">手机端可直接长按图片保存到相册</p>
+        </div>
+        <button id="btn-close-poster" type="button" class="p-2 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100" aria-label="关闭海报">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <div class="p-4 overflow-y-auto bg-slate-50 flex flex-col items-center">
+        <img id="poster-preview-img" src="" alt="专属 AI 人格海报" class="w-full rounded-2xl shadow-md border border-slate-200/80" />
+      </div>
+      <div class="p-4 border-t border-slate-100 bg-white flex gap-2.5">
+        <a id="btn-download-poster" href="#" download="AI人格结果海报.png" class="flex-1 py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm text-center transition flex items-center justify-center gap-1.5">
+          <i data-lucide="download" class="w-4 h-4"></i>
+          <span>保存图片</span>
+        </a>
+        <button id="btn-close-poster-bottom" type="button" class="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-sm transition">
+          关闭
+        </button>
+      </div>
+    </div>
+  </div>
+
   <!-- 16 型图鉴弹窗 -->
   <div id="atlas-modal" class="fixed inset-0 z-40 hidden bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
     <div class="bg-white rounded-2xl max-w-2xl w-full max-h-[85vh] flex flex-col shadow-2xl overflow-hidden">
@@ -209,9 +236,9 @@
 
       <!-- 底部操作栏 -->
       <div class="flex flex-col sm:flex-row gap-2.5">
-        <button id="btn-copy-result" type="button" class="flex-1 py-3 px-4 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm shadow-md shadow-indigo-200 transition flex items-center justify-center gap-1.5">
-          <i data-lucide="copy" class="w-4 h-4"></i>
-          <span>复制我的结果文案</span>
+        <button id="btn-save-poster" type="button" class="flex-1 py-3 px-4 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm shadow-md shadow-indigo-200 transition flex items-center justify-center gap-1.5">
+          <i data-lucide="image" class="w-4 h-4"></i>
+          <span>生成专属结果海报</span>
         </button>
         <button id="btn-open-atlas-result" type="button" class="py-3 px-4 rounded-2xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 font-semibold text-sm transition flex items-center justify-center gap-1.5">
           <i data-lucide="grid-2x2" class="w-4 h-4"></i>
@@ -461,7 +488,8 @@
       currentIdx: 0,
       answers: {}, // { [questionId]: 'a' | 'b' }
       preferredRegion: 'cn',
-      previewCode: null
+      previewCode: null,
+      latestDims: []
     };
 
     // 5. DOM 引用
@@ -743,6 +771,7 @@
         `;
       }).join('');
 
+      state.latestDims = dims;
       renderProducts(code);
       switchView(viewResult);
     }
@@ -878,36 +907,238 @@
       renderProducts(activeCode);
     });
 
-    document.getElementById('btn-copy-result').addEventListener('click', () => {
+    const posterModal = document.getElementById('poster-modal');
+    const posterPreviewImg = document.getElementById('poster-preview-img');
+    const btnDownloadPoster = document.getElementById('btn-download-poster');
+
+    function drawRoundRect(ctx, x, y, w, h, r) {
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.arcTo(x + w, y, x + w, y + h, r);
+      ctx.arcTo(x + w, y + h, x, y + h, r);
+      ctx.arcTo(x, y + h, x, y, r);
+      ctx.arcTo(x, y, x + w, y, r);
+      ctx.closePath();
+    }
+
+    function wrapText(ctx, text, x, y, maxWidth, lineHeight) {
+      const chars = Array.from(text);
+      let line = '';
+      let curY = y;
+      for (let i = 0; i < chars.length; i++) {
+        const testLine = line + chars[i];
+        if (ctx.measureText(testLine).width > maxWidth && line !== '') {
+          ctx.fillText(line, x, curY);
+          line = chars[i];
+          curY += lineHeight;
+        } else {
+          line = testLine;
+        }
+      }
+      if (line) {
+        ctx.fillText(line, x, curY);
+        curY += lineHeight;
+      }
+      return curY;
+    }
+
+    const POSTER_CAMP_COLORS = {
+      '创造文本派': { bg1: '#f1f5f9', bg2: '#cbd5e1', pillBg: '#e2e8f0', pillText: '#334155', accent: '#334155' },
+      '视觉音画派': { bg1: '#fff7ed', bg2: '#fed7aa', pillBg: '#ffedd5', pillText: '#c2410c', accent: '#ea580c' },
+      '深度思辨派': { bg1: '#f0fdfa', bg2: '#99f6e4', pillBg: '#ccfbf1', pillText: '#0f766e', accent: '#0d9488' },
+      '日常效率派': { bg1: '#fdf4ff', bg2: '#f5d0fe', pillBg: '#fae8ff', pillText: '#a21caf', accent: '#c026d3' }
+    };
+
+    function generateResultPoster() {
       const code = document.getElementById('res-code').textContent;
       const info = PERSONALITIES[code];
-      const recNames = (state.preferredRegion === 'cn' ? info.cn : info.global).map(p => p.name).join('、');
-      const copyText = `我的本命 AI 人格是【${code} · ${info.name}】（${info.camp}）！\n${info.tagline}\n最匹配我的 AI 应用：${recNames}。\n最佳拍档：${info.partner}`;
+      const cTheme = POSTER_CAMP_COLORS[info.camp] || POSTER_CAMP_COLORS['创造文本派'];
+      const recList = state.preferredRegion === 'cn' ? info.cn : info.global;
+      const dims = state.latestDims;
 
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(copyText).then(() => {
-          showToast('已复制结果文案，快去分享吧');
-        }).catch(() => fallbackCopy(copyText));
-      } else {
-        fallbackCopy(copyText);
-      }
-    });
+      const W = 900;
+      const H = 1280;
+      const canvas = document.createElement('canvas');
+      canvas.width = W;
+      canvas.height = H;
+      const ctx = canvas.getContext('2d');
 
-    function fallbackCopy(text) {
-      const ta = document.createElement('textarea');
-      ta.value = text;
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      try {
-        document.execCommand('copy');
-        showToast('已复制结果文案，快去分享吧');
-      } catch (err) {
-        showToast('复制失败，请手动截屏分享');
-      }
-      document.body.removeChild(ta);
+      // 背景渐变
+      const bgGrad = ctx.createLinearGradient(0, 0, W, H);
+      bgGrad.addColorStop(0, cTheme.bg1);
+      bgGrad.addColorStop(1, cTheme.bg2);
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(0, 0, W, H);
+
+      // 白色半透明主卡片
+      ctx.save();
+      ctx.shadowColor = 'rgba(15, 23, 42, 0.10)';
+      ctx.shadowBlur = 40;
+      ctx.shadowOffsetY = 18;
+      drawRoundRect(ctx, 48, 48, W - 96, H - 96, 40);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+      ctx.fill();
+      ctx.restore();
+
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)';
+      ctx.lineWidth = 2;
+      drawRoundRect(ctx, 48, 48, W - 96, H - 96, 40);
+      ctx.stroke();
+
+      // 顶部小标题 & 阵营标签
+      ctx.fillStyle = '#64748b';
+      ctx.font = '600 24px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+      ctx.fillText('我的本命 AI 人格', 96, 118);
+
+      ctx.font = '700 22px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+      const campW = ctx.measureText(info.camp).width + 36;
+      drawRoundRect(ctx, W - 96 - campW, 88, campW, 42, 21);
+      ctx.fillStyle = cTheme.pillBg;
+      ctx.fill();
+      ctx.fillStyle = cTheme.pillText;
+      ctx.fillText(info.camp, W - 96 - campW + 18, 117);
+
+      // 加载头像并绘制完整内容
+      const img = new Image();
+      img.onload = () => {
+        // 人物立绘圆角矩形
+        ctx.save();
+        drawRoundRect(ctx, 96, 162, 230, 230, 32);
+        ctx.clip();
+        ctx.drawImage(img, 96, 162, 230, 230);
+        ctx.restore();
+
+        // 代码与人格名
+        ctx.fillStyle = cTheme.accent;
+        ctx.font = '900 58px Inter, -apple-system, sans-serif';
+        ctx.fillText(code, 358, 228);
+
+        ctx.fillStyle = '#0f172a';
+        ctx.font = '800 52px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+        ctx.fillText(info.name, 358, 296);
+
+        ctx.fillStyle = '#64748b';
+        ctx.font = '600 24px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+        ctx.fillText(`最佳拍档：${info.partner}`, 358, 352);
+
+        // 人设语
+        ctx.fillStyle = '#334155';
+        ctx.font = '500 28px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+        let nextY = wrapText(ctx, info.tagline, 96, 448, W - 192, 42);
+
+        // 分割线
+        nextY += 16;
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(96, nextY);
+        ctx.lineTo(W - 96, nextY);
+        ctx.stroke();
+
+        // 四维倾向图谱
+        nextY += 46;
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '700 22px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+        ctx.fillText('四维倾向图谱', 96, nextY);
+        nextY += 36;
+
+        dims.forEach((d, idx) => {
+          const winPct = d.leftWins ? d.leftPct : d.rightPct;
+          const colorObj = getGraduatedColor(idx, winPct);
+
+          ctx.font = '600 22px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+          ctx.fillStyle = d.leftWins ? colorObj.solid : '#94a3b8';
+          ctx.textAlign = 'left';
+          ctx.fillText(`${d.leftLabel} ${d.leftPct}%`, 96, nextY);
+
+          ctx.fillStyle = !d.leftWins ? colorObj.solid : '#94a3b8';
+          ctx.textAlign = 'right';
+          ctx.fillText(`${d.rightPct}% ${d.rightLabel}`, W - 96, nextY);
+          ctx.textAlign = 'left';
+
+          const barY = nextY + 12;
+          const barW = W - 192;
+          drawRoundRect(ctx, 96, barY, barW, 18, 9);
+          ctx.fillStyle = 'rgba(226, 232, 240, 0.7)';
+          ctx.fill();
+
+          const fillW = Math.max(18, Math.round((winPct / 100) * barW));
+          const fillX = d.leftWins ? 96 : 96 + (barW - fillW);
+          drawRoundRect(ctx, fillX, barY, fillW, 18, 9);
+          ctx.fillStyle = colorObj.solid;
+          ctx.fill();
+
+          nextY += 66;
+        });
+
+        // 推荐 AI 应用卡片区
+        nextY += 16;
+        ctx.fillStyle = '#0f172a';
+        ctx.font = '700 26px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+        const regionLabel = state.preferredRegion === 'cn' ? '国内直连优选' : '海外前沿优选';
+        ctx.fillText(`最匹配的 AI 应用（${regionLabel}）`, 96, nextY);
+        nextY += 26;
+
+        recList.forEach(item => {
+          drawRoundRect(ctx, 96, nextY, W - 192, 108, 22);
+          ctx.fillStyle = 'rgba(248, 250, 252, 0.92)';
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(203, 213, 225, 0.55)';
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+
+          ctx.fillStyle = '#0f172a';
+          ctx.font = '700 28px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+          ctx.fillText(item.name, 124, nextY + 44);
+
+          const nameW = ctx.measureText(item.name).width;
+          ctx.font = '600 18px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+          const roleW = ctx.measureText(item.role).width + 24;
+          drawRoundRect(ctx, 124 + nameW + 14, nextY + 20, roleW, 30, 8);
+          ctx.fillStyle = cTheme.pillBg;
+          ctx.fill();
+          ctx.fillStyle = cTheme.pillText;
+          ctx.fillText(item.role, 124 + nameW + 26, nextY + 41);
+
+          ctx.fillStyle = '#475569';
+          ctx.font = '400 22px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+          ctx.fillText(item.desc, 124, nextY + 84);
+
+          nextY += 126;
+        });
+
+        // 底部水印签名
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '500 20px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('16 型 AI 人格匹配测试 · 测出你的本命 AI 应用', W / 2, H - 82);
+        ctx.textAlign = 'left';
+
+        const dataUrl = canvas.toDataURL('image/png');
+        posterPreviewImg.src = dataUrl;
+        btnDownloadPoster.href = dataUrl;
+        btnDownloadPoster.download = `AI人格_${code}_${info.name}.png`;
+        posterModal.classList.remove('hidden');
+        if (window.lucide) {
+          window.lucide.createIcons();
+        }
+      };
+      img.src = info.avatar;
     }
+
+    document.getElementById('btn-save-poster').addEventListener('click', generateResultPoster);
+
+    function closePosterModal() {
+      posterModal.classList.add('hidden');
+    }
+    document.getElementById('btn-close-poster').addEventListener('click', closePosterModal);
+    document.getElementById('btn-close-poster-bottom').addEventListener('click', closePosterModal);
+    posterModal.addEventListener('click', e => {
+      if (e.target === posterModal) closePosterModal();
+    });
+    btnDownloadPoster.addEventListener('click', () => {
+      showToast('正在保存结果海报...');
+    });
 
     document.getElementById('btn-retake').addEventListener('click', () => {
       state.currentIdx = 0;
